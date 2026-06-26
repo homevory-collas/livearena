@@ -1,0 +1,17 @@
+{
+  "type": "EntryExitRecord",
+  "record_id": "20260625_052832_030",
+  "person_id": "wahaha@kk.comn",
+  "direction": "EXIT",
+  "ip": "::1",
+  "country_code": "",
+  "checkpoint_id": "",
+  "checkpoint_name": "",
+  "transport_type": "web",
+  "transport_no": "web",
+  "entry_time": "",
+  "exit_time": "2026-06-24T22:28:32.030Z",
+  "operator_id": "sys",
+  "inspection_result": "ok",
+  "remarks": "logout"
+}

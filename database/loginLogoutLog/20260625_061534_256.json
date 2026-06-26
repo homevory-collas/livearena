@@ -1,0 +1,17 @@
+{
+  "type": "EntryExitRecord",
+  "record_id": "20260625_061534_256",
+  "person_id": "user@example.com",
+  "direction": "ENTRY",
+  "ip": "::1",
+  "country_code": "",
+  "checkpoint_id": "",
+  "checkpoint_name": "",
+  "transport_type": "web",
+  "transport_no": "web",
+  "entry_time": "2026-06-24T22:15:34.256Z",
+  "exit_time": "",
+  "operator_id": "sys",
+  "inspection_result": "ok",
+  "remarks": "register-auto-login"
+}

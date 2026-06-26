@@ -1,0 +1,13 @@
+{
+  "id": "room-mqszxa4q",
+  "title": "英超：曼城 vs 阿森纳",
+  "category": "英超",
+  "categoryKey": "sports",
+  "streamer": "主播A",
+  "streamUrl": "https://play.example.com/live/stream.m3u8",
+  "cover": "https://cdn.example.com/cover.jpg",
+  "streamName": "",
+  "viewers": 0,
+  "published": false,
+  "geoAllow": []
+}

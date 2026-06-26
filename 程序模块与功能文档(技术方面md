@@ -1,0 +1,775 @@
+# LiveArena 模块与功能文档
+
+> 更新日期：2026-06-25
+
+---
+
+## 目录
+
+1. [模块依赖关系](#1-模块依赖关系)
+2. [后端模块](#2-后端模块)
+   - 2.1 [proxy.js — 应用入口](#21-proxyjs--应用入口)
+   - 2.2 [authApi.ts — 认证模块](#22-authapits--认证模块)
+   - 2.3 [adminApi.ts — 管理员模块](#23-adminapits--管理员模块)
+   - 2.4 [liveApi.ts — 直播间公开模块](#24-liveapits--直播间公开模块)
+   - 2.5 [thirdApi.ts — 第三方数据模块](#25-thirdapits--第三方数据模块)
+   - 2.6 [chat.js — WebSocket 聊天模块](#26-chatjs--websocket-聊天模块)
+   - 2.7 [jwt.ts — JWT 工具模块](#27-jwtts--jwt-工具模块)
+   - 2.8 [db.js — 统一存储适配层](#28-dbjs--统一存储适配层)
+   - 2.9 [dbjson.ts — 通用 JSON 文件存储](#29-dbjsonts--通用-json-文件存储)
+   - 2.10 [visaSessionManager.ts — Refresh Token 管理](#210-visasessionmanagerts--refresh-token-管理)
+   - 2.11 [regInfo.ts — 注册信息模块](#211-reginfots--注册信息模块)
+   - 2.12 [userPassport.ts — 用户护照模块](#212-userpassportts--用户护照模块)
+   - 2.13 [auditLogger.ts — 审计日志模块](#213-auditloggerts--审计日志模块)
+   - 2.14 [loginLogger.ts — 登录日志模块](#214-loginloggerts--登录日志模块)
+   - 2.15 [geo.js — 地理识别模块](#215-geojs--地理识别模块)
+   - 2.16 [tencent.js — 腾讯云 CDN 模块](#216-tencentjs--腾讯云-cdn-模块)
+   - 2.17 [mail.js — 邮件模块](#217-mailjs--邮件模块)
+3. [前端模块](#3-前端模块)
+   - 3.1 [auth.js — 认证客户端](#31-authjs--认证客户端)
+   - 3.2 [config.js — 全局配置](#32-configjs--全局配置)
+   - 3.3 [i18n.js — 多语言模块](#33-i18njs--多语言模块)
+   - 3.4 [api/ — 数据接口层](#34-api--数据接口层)
+   - 3.5 [pages/ — 页面逻辑层](#35-pages--页面逻辑层)
+   - 3.6 [ui/ — UI 工具层](#36-ui--ui-工具层)
+4. [功能清单](#4-功能清单)
+5. [模块间调用关系](#5-模块间调用关系)
+
+---
+
+## 1. 模块依赖关系
+
+```
+proxy.js
+ ├── authApi.ts
+ │    ├── jwt.ts
+ │    ├── regInfo.ts
+ │    ├── userPassport.ts
+ │    ├── visaSessionManager.ts
+ │    ├── loginLogger.ts
+ │    └── mail.js
+ ├── adminApi.ts
+ │    ├── db.js
+ │    ├── dbjson.ts
+ │    ├── auditLogger.ts
+ │    └── visaSessionManager.ts
+ ├── liveApi.ts
+ │    ├── db.js
+ │    ├── geo.js
+ │    └── tencent.js
+ └── thirdApi.ts
+      └── mkDt/*.js（mock 数据）
+
+chat.js（独立进程）
+```
+
+---
+
+## 2. 后端模块
+
+---
+
+### 2.1 `proxy.js` — 应用入口
+
+**职责**：Express 应用总装配，中间件注册，路由挂载，静态文件托管。
+
+#### 功能列表
+
+| 功能 | 实现方式 |
+|------|----------|
+| 启动 HTTP 服务 | `app.listen(PORT)` 默认 8088 |
+| 全局中间件 | `cors()`、`express.json()` |
+| 挂载认证路由 | `app.use('/api/auth', authRouter)` |
+| 挂载管理员路由 | `app.use('/api/admin', adminRouter)` |
+| 挂载直播间路由 | `app.use('/api/live', liveRouter)` |
+| 挂载第三方数据路由 | `app.use('/thirdApi', thirdApiRouter)` |
+| 体育数据代理 | `GET /api/sports/scores` → 转发 `SPORTS_API_BASE` |
+| 积分榜数据代理 | `GET /api/sports/standings` → 转发 `SPORTS_API_BASE` |
+| 资讯代理 | `GET /api/news` → 转发 `NEWS_API_BASE` |
+| 广告随机投放 | `GET /api/ads?slot=` → 按权重随机选一条广告 |
+| 健康检查 | `GET /health` → 返回 `{ ok, db }` |
+| 静态文件托管 | `express.static('public/')` |
+| OpenAPI 文档 | `GET /openapi.yml` 返回接口文档文件 |
+
+#### 转发器 `forward(base, key, path, query, res)`
+
+通用 API 代理函数。将请求转发到配置的外部 API，携带 Bearer Token 或 RapidAPI 头，透传响应状态码和 JSON 体。
+
+---
+
+### 2.2 `authApi.ts` — 认证模块
+
+**职责**：实现 OAuth2 / OIDC / RFC 7009 / RFC 7662 规范的所有认证端点。
+
+#### 导出
+
+`export default router` — Express Router
+
+#### 端点与功能
+
+| 路径 | 方法 | 功能 | 依赖 |
+|------|------|------|------|
+| `/register` | POST | 注册新用户：校验邮箱格式、密码强度、邮箱唯一性；写注册信息和护照档案；发送 OTP 邮件；`REQUIRE_VERIFY=false` 时直接签发 Token 对 | `regInfo` `userPassport` `mail` `visaSessionManager` `loginLogger` `jwt` |
+| `/verify` | POST | 验证邮箱 OTP：比对验证码；标记 `verified=true`；签发 Token 对 | `regInfo` `visaSessionManager` `loginLogger` `jwt` |
+| `/token` | POST | OAuth2 Token 端点：`grant_type=password` 密码登录；`grant_type=refresh_token` 静默续期 | `regInfo` `visaSessionManager` `loginLogger` `jwt` |
+| `/userinfo` | GET | OIDC UserInfo：验证 JWT Access Token，返回 `{ sub, email, email_verified }` | `jwt` |
+| `/revoke` | POST | RFC 7009 Token 撤销（登出）：删除 Refresh Token 文件；始终返回 200 | `visaSessionManager` `loginLogger` |
+| `/introspect` | POST | RFC 7662 Token 自省：优先验 JWT（Access Token），再查文件（Refresh Token）；无效返回 `{ active: false }` | `jwt` `visaSessionManager` `regInfo` |
+
+#### 内部函数
+
+| 函数 | 说明 |
+|------|------|
+| `hashPw(pw, salt?)` | scrypt + 随机 salt 散列密码，格式 `{hex_salt}:{hex_hash}` |
+| `verifyPw(pw, stored)` | timing-safe 比对，防止时序攻击 |
+| `validEmail(e)` | 正则校验邮箱格式 |
+| `sixDigit()` | 生成 6 位数字 OTP 验证码 |
+| `issueTokens(email, verified)` | 签发 Access Token（JWT）+ Refresh Token（opaque），写入 visaSessionManager |
+
+---
+
+### 2.3 `adminApi.ts` — 管理员模块
+
+**职责**：所有需要管理员权限的后台 CRUD 接口，写入审计日志。
+
+#### 导出
+
+`export default router` — Express Router
+
+#### 鉴权中间件
+
+`requireAdmin(req, res, next)` — 比对 `Authorization: Bearer` 头与 `ADMIN_TOKEN` 环境变量，不匹配返回 401。
+
+#### 端点与功能
+
+**直播间管理**
+
+| 路径 | 方法 | 功能 |
+|------|------|------|
+| `/rooms` | GET | 获取全部直播间（含草稿），调用 `store.rooms.all()` |
+| `/setRoom` | POST | 创建或更新直播间（有 `id` 则更新，无则生成新 id），调用 `store.rooms.put(room)` |
+| `/rooms/:id` | DELETE | 删除直播间，调用 `store.rooms.remove(id)` |
+
+**广告管理**
+
+| 路径 | 方法 | 功能 |
+|------|------|------|
+| `/ads` | GET | 获取全部广告，调用 `dbJson.all('ads')` |
+| `/setAd` | POST | 创建或更新广告，调用 `dbJson.put(ad, 'ads')` |
+| `/ads/:id` | DELETE | 删除广告，调用 `dbJson.remove(id, 'ads')` |
+
+**日志查询**
+
+| 路径 | 方法 | 功能 |
+|------|------|------|
+| `/auditlogs` | GET | 读取 `database/AuditLog/` 最新 300 条，时间倒序 |
+| `/loginlogs` | GET | 读取 `database/loginlogoutLog/` 最新 300 条，时间倒序 |
+| `/users` | GET | 读取 `database/reginfos/` 全部用户；叠加在线状态（查 visaSessionManager） |
+
+#### 内部函数
+
+`readLogDir(dir)` — 扫描目录下所有 `.json` 文件，按文件名降序（即时间倒序），最多返回 300 条。
+
+---
+
+### 2.4 `liveApi.ts` — 直播间公开模块
+
+**职责**：面向普通用户的直播间查询，含地理封锁和腾讯云签名。
+
+#### 导出
+
+`export default router` — Express Router
+
+#### 端点与功能
+
+| 路径 | 方法 | 功能 |
+|------|------|------|
+| `/rooms` | GET | 返回所有 `published=true` 的直播间；若配置 `LIVE_API_BASE` 则代理转发 |
+| `/room?id=` | GET | 返回单个直播间；执行地理封锁检查（HTTP 451）；若仅有 `streamName` 且腾讯云已配置则动态生成带签名的 `.m3u8` 地址 |
+
+#### 地理封锁流程
+
+```
+请求 /room?id=xxx
+  │
+  ├─ room 不存在 → 404
+  │
+  ├─ visitorCountry(req) 读取 CDN 头
+  │
+  ├─ room.geoAllow 为空 → 允许所有国家
+  │
+  └─ country 不在 geoAllow 列表 → 451 geo_blocked
+```
+
+#### 腾讯云签名逻辑
+
+```
+如果 room.streamUrl 为空 且 room.streamName 有值 且 tencentConfigured()
+  → out.streamUrl = tencentSignedHls(room.streamName)
+```
+
+---
+
+### 2.5 `thirdApi.ts` — 第三方数据模块
+
+**职责**：本地 mock 接口，模拟第三方体育、直播间、资讯 API 响应。未配置外部服务时自动降级到此处。
+
+#### 导出
+
+`export default router` — Express Router
+
+#### 端点与功能
+
+| 路径 | 功能 | 数据来源 |
+|------|------|----------|
+| `/SPORTS_API/scores` | 比分数据 | `mockData/mock_sportsDB.js` → `THIRD_PARTY_SCORES` |
+| `/SPORTS_API/football-current-live` | 同上（兼容别名） | 同上 |
+| `/SPORTS_API/standings` | 积分榜 | `mock_sportsDB.js` → `THIRD_PARTY_STANDINGS` |
+| `/SPORTS_API/football-get-standing-all` | 同上（兼容别名） | 同上 |
+| `/LIVE_API/v1/rooms` | 直播间列表（支持 `?category_key=` 过滤）| `mockData_live.js` → `MOCK_LIVE_ROOMS` |
+| `/LIVE_API/v1/room` | 单个直播间（`?id=`）| 同上 |
+| `/news` | 资讯列表（支持 `?category=` 过滤）| `news_testdb.js` → `THIRD_PARTY_NEWS` |
+
+---
+
+### 2.6 `chat.js` — WebSocket 聊天模块
+
+**职责**：独立进程，按房间广播实时聊天消息。
+
+#### 功能列表
+
+| 功能 | 说明 |
+|------|------|
+| 启动 WebSocket 服务 | 默认端口 8090，支持 `CHAT_PORT` 环境变量覆盖 |
+| 按房间分组连接 | 客户端连接时携带 `?room=roomId`，服务器维护 `Map<roomId, Set<WebSocket>>` |
+| 消息广播 | 收到某客户端消息后，广播给同房间所有其他连接（排除发送者）|
+| 断线清理 | `close` 事件时从房间集合移除该连接，房间为空则删除该 Map 条目 |
+| 扩展点 | 预留 Redis Pub/Sub 接入点，供多实例横向扩展时跨节点广播 |
+
+#### 客户端连接方式
+
+```
+ws://localhost:8090?room=<roomId>
+```
+
+---
+
+### 2.7 `jwt.ts` — JWT 工具模块
+
+**职责**：基于 Node.js 内置 `node:crypto`，实现 HS256 JWT 签名与验证，不依赖第三方 JWT 库。
+
+#### 导出
+
+| 导出 | 类型 | 说明 |
+|------|------|------|
+| `signAccessToken(email, emailVerified)` | function | 签发 Access Token，有效期 1 年 |
+| `verifyAccessToken(token)` | function | 验签 + 过期检查，返回 `JwtPayload \| null` |
+| `ACCESS_TTL` | const | Access Token 有效秒数（31,536,000 = 1 年）|
+| `REFRESH_TTL` | const | Refresh Token 有效秒数（315,360,000 = 10 年，仅信息用）|
+| `AUDIENCE` | const | JWT `aud` 字段值 `'livearena-client'` |
+| `JwtPayload` | interface | JWT 载荷类型（iss/aud/sub/iat/exp/jti/email/email_verified）|
+
+#### 签名算法
+
+```
+HEADER  = base64url({ "alg": "HS256", "typ": "JWT" })  ← 预计算，常量
+PAYLOAD = base64url({ ...claims })
+SIG     = HMAC-SHA256(SECRET, HEADER + "." + PAYLOAD)
+JWT     = HEADER + "." + PAYLOAD + "." + base64url(SIG)
+```
+
+SECRET 来自环境变量 `JWT_SECRET`，未配置时使用开发默认值（**生产必须替换**）。
+
+---
+
+### 2.8 `db.js` — 统一存储适配层
+
+**职责**：提供统一的 `store` 对象，自动选择 SQLite 或 JSON 文件作为后端，业务代码无感知。
+
+#### 导出
+
+| 导出 | 说明 |
+|------|------|
+| `store` | 统一存储对象（见下方 API）|
+| `usingSqlite` | boolean，当前是否使用 SQLite |
+
+#### `store` API
+
+**`store.rooms`**
+
+| 方法 | 说明 |
+|------|------|
+| `all()` | 返回所有直播间数组 |
+| `published()` | 返回 `published !== false` 的直播间 |
+| `get(id)` | 按 ID 获取单个直播间，不存在返回 null |
+| `put(room)` | 写入或覆盖直播间（JSON 模式写 `database/rooms/{id}.json`）|
+| `remove(id)` | 删除直播间 |
+
+**`store.ads`**（legacy，新增广告走 `dbjson`）
+
+| 方法 | 说明 |
+|------|------|
+| `all()` | 返回所有广告 |
+| `active(slot)` | 返回指定 slot 且 `active=true` 的广告列表（用于前台随机投放）|
+| `upsert(ad)` | 写入或更新广告（JSON 模式写 `ads.data.json`）|
+| `remove(id)` | 删除广告 |
+
+#### 双模式切换逻辑
+
+```javascript
+let Database = null;
+try { Database = await import('better-sqlite3') } catch {}
+export const store = Database ? makeSqlite() : makeJson();
+```
+
+---
+
+### 2.9 `dbjson.ts` — 通用 JSON 文件存储
+
+**职责**：以集合名为目录，每条记录独立存为 `database/{collection}/{id}.json`，供广告等模块使用。
+
+#### 导出
+
+`dbJson` 对象
+
+| 方法 | 签名 | 说明 |
+|------|------|------|
+| `all` | `(collection: string) => object[]` | 读取集合目录下所有 JSON 文件，返回对象数组 |
+| `published` | `(collection: string) => object[]` | 同 `all` 但过滤 `published !== false` |
+| `get` | `(id: string, collection: string) => object \| null` | 读取单条记录 |
+| `put` | `(item: object, collection: string) => void` | 写入记录（`item.id` 为文件名）|
+| `remove` | `(id: string, collection: string) => void` | 删除记录文件 |
+
+---
+
+### 2.10 `visaSessionManager.ts` — Refresh Token 管理
+
+**职责**：将每个用户的 Refresh Token 存为独立 JSON 文件，实现无状态 Access Token + 服务端可撤销 Refresh Token 的混合方案。
+
+#### 导出
+
+| 导出 | 签名 | 说明 |
+|------|------|------|
+| `visa_sessionStore.get` | `(token) => VisaData \| null` | 读取 token 对应会话，不存在返回 null |
+| `visa_sessionStore.set` | `(token, email) => void` | 写入新会话文件 `{token}.json` |
+| `visa_sessionStore.delete` | `(token) => void` | 删除会话文件（撤销 Refresh Token）|
+| `getAllvisas` | `() => VisaData[]` | 读取目录下全部会话（用于统计在线用户）|
+
+#### VisaData 结构
+
+```typescript
+interface VisaData {
+  email: string;   // 绑定的用户邮箱
+  token: string;   // Refresh Token 本身（冗余字段，方便调试）
+}
+```
+
+存储路径：`database/visaSessionsData/{token}.json`
+
+---
+
+### 2.11 `regInfo.ts` — 注册信息模块
+
+**职责**：用户注册信息的持久化存储，每个用户一个 JSON 文件。
+
+#### 导出
+
+| 函数 | 签名 | 说明 |
+|------|------|------|
+| `RegInfo_find` | `(email) => RegInfo \| null` | 按邮箱查找注册记录 |
+| `createRegInfo` | `(user: RegInfo) => void` | 创建新注册记录文件 |
+| `updateRegInfo` | `(email, patch) => void` | 局部更新记录（merge patch）|
+
+#### RegInfo 结构
+
+```typescript
+interface RegInfo {
+  email:       string;   // 用户邮箱（同时为文件名）
+  pw:          string;   // scrypt 散列密码（salt:hash）
+  verified:    boolean;  // 邮箱是否已验证
+  verifyCode:  string;   // 当前 OTP 验证码（验证后置 null）
+  createdAt:   number;   // Unix 时间戳（毫秒）
+}
+```
+
+存储路径：`database/reginfos/{email}.json`
+
+---
+
+### 2.12 `userPassport.ts` — 用户护照模块
+
+**职责**：注册时为用户创建护照档案，按护照字段规范存储，供未来扩展用户资料使用。
+
+#### 导出
+
+| 函数 | 签名 | 说明 |
+|------|------|------|
+| `createPassportRecord` | `(email) => void` | 创建护照档案文件，`passport_id` 格式为时间戳 |
+
+#### PassportRecord 结构（9 个信息段）
+
+| 段 | 字段 |
+|----|------|
+| 一、基础识别 | `passport_id`、`passport_no`、`passport_type`、`issuing_country`、`issuing_authority` |
+| 二、持有人信息 | `holder_id`、`full_name`、`native_name`、`gender`、`birth_date`、`nationality` |
+| 三、有效期 | `issue_date`、`expiry_date`、`valid_from`、`valid_to` |
+| 四、MRZ 机器可读区 | `mrz_line1`、`mrz_line2`、`mrz_line3` |
+| 五、生物信息 | `photo_url`、`fingerprint_hash`、`face_template`、`biometric_version` |
+| 六、状态 | `status`（ACTIVE/EXPIRED/LOST/CANCELLED/REPLACED）、`lost_reported_at`、`cancel_reason` |
+| 七、换发管理 | `version`、`replaced_by_passport_id`、`previous_passport_id` |
+| 八、安全校验 | `chip_id`、`digital_signature`、`security_features`、`verification_level` |
+| 九、审计 | `created_at`、`updated_at`、`created_by`、`updated_by`、`source_system` |
+
+存储路径：`database/users/{email}.json`
+
+---
+
+### 2.13 `auditLogger.ts` — 审计日志模块
+
+**职责**：记录所有管理员操作，每次操作写一个独立 JSON 文件。
+
+#### 导出
+
+| 函数 | 签名 | 说明 |
+|------|------|------|
+| `logAudit` | `(req, operation, target?, operatorId?) => void` | 写一条审计日志 |
+
+#### 参数说明
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| `req` | Request | Express 请求对象，用于提取 IP |
+| `operation` | `'查询'\|'修改'\|'删除'\|'登录'\|'登出'` | 操作类型 |
+| `target` | string | 被操作对象 ID（房间 id、广告 id、用户 email 等）|
+| `operatorId` | string | 操作员标识，默认 `'admin'` |
+
+#### AuditRecord 结构
+
+```json
+{
+  "log_id":           "20260625_040726_669+0700.json",
+  "operator_id":      "admin",
+  "operation":        "修改",
+  "target_person_id": "room-6d36fab6",
+  "ip_address":       "127.0.0.1",
+  "operation_time":   "2026-06-25T04:07:26.669Z"
+}
+```
+
+文件名格式：`{年月日}_{时分秒}_{毫秒}{时区}.json`（如 `20260625_040726_669+0700.json`）
+
+---
+
+### 2.14 `loginLogger.ts` — 登录日志模块
+
+**职责**：记录用户登录和登出事件，每次事件写一个独立 JSON 文件。
+
+#### 导出
+
+| 函数 | 签名 | 说明 |
+|------|------|------|
+| `logEntry` | `(req, email, remarks?) => void` | 记录登录事件（`direction: 'ENTRY'`）|
+| `logExit` | `(req, email, remarks?) => void` | 记录登出事件（`direction: 'EXIT'`）|
+
+#### EntryExitRecord 结构
+
+```json
+{
+  "type":               "EntryExitRecord",
+  "record_id":          "20260625_153045_123",
+  "person_id":          "user@example.com",
+  "direction":          "ENTRY",
+  "ip":                 "203.0.113.42",
+  "country_code":       "CN",
+  "checkpoint_id":      "Beijing",
+  "checkpoint_name":    "Beijing",
+  "transport_type":     "web",
+  "entry_time":         "2026-06-25T15:30:45.123Z",
+  "exit_time":          "",
+  "operator_id":        "sys",
+  "inspection_result":  "ok",
+  "remarks":            "login"
+}
+```
+
+自动从请求头提取：IP（`x-forwarded-for` 优先）、国家（`CF-IPCountry` / `X-Country`）、城市（`CF-IPCity`）。
+
+---
+
+### 2.15 `geo.js` — 地理识别模块
+
+**职责**：从 CDN / 反向代理注入的请求头读取访客地理信息，供 liveApi 进行地理封锁判断。
+
+#### 导出
+
+| 函数 | 签名 | 说明 |
+|------|------|------|
+| `visitorCountry` | `(req) => string` | 读取国家代码（两位大写，如 `'CN'`），未知返回 `''` |
+| `isAllowed` | `(room, country) => boolean` | 判断该国家是否在房间的 `geoAllow` 白名单中；`geoAllow` 为空表示全开放 |
+
+#### 支持的请求头（优先级从高到低）
+
+1. `CF-IPCountry`（Cloudflare）
+2. `X-Country`（通用自定义头）
+3. `X-Geo-Country`（通用自定义头）
+
+---
+
+### 2.16 `tencent.js` — 腾讯云 CDN 模块
+
+**职责**：生成腾讯云直播防盗链签名 URL（TypeA 算法）。
+
+#### 导出
+
+| 函数 / 变量 | 说明 |
+|-------------|------|
+| `tencentConfigured()` | 检查 `TENCENT_CDN_KEY` 是否已配置，返回 boolean |
+| `tencentSignedHls(streamName)` | 生成带 TypeA 签名的 `.m3u8` 播放地址 |
+
+#### TypeA 签名算法
+
+```
+txTime   = 过期时间（当前时间 + 6 小时）的十六进制秒值
+txSecret = MD5( TENCENT_CDN_KEY + streamName + txTime )
+URL      = {LIVE_DOMAIN}/live/{streamName}.m3u8?txSecret={txSecret}&txTime={txTime}
+```
+
+密钥仅后端持有，从不暴露给前端。
+
+---
+
+### 2.17 `mail.js` — 邮件模块
+
+**职责**：封装邮件发送，支持多服务商切换，开发模式打印控制台。
+
+#### 导出
+
+| 函数 | 签名 | 说明 |
+|------|------|------|
+| `sendEmail` | `(to, subject, text) => Promise<void>` | 发送邮件 |
+| `mailConfigured` | `() => boolean` | 检查是否配置了真实邮件服务商 |
+
+#### 服务商支持
+
+| `MAIL_PROVIDER` 值 | 行为 |
+|--------------------|------|
+| `''`（默认）| 验证码打印到服务器控制台（开发模式）|
+| `'resend'` | 调用 Resend API（需 `MAIL_API_KEY`）|
+| `'sendgrid'` | 调用 SendGrid API（需 `MAIL_API_KEY`）|
+
+---
+
+## 3. 前端模块
+
+---
+
+### 3.1 `auth.js` — 认证客户端
+
+**职责**：封装所有 OAuth2 认证请求，管理 Access Token 和 Refresh Token 的存储与生命周期。
+
+#### 导出
+
+`export const auth` 对象
+
+| 方法 / 属性 | 说明 |
+|-------------|------|
+| `auth.token()` | 获取 localStorage 中的 Access Token |
+| `auth.refresh()` | 获取 localStorage 中的 Refresh Token |
+| `auth.email()` | 获取已登录邮箱 |
+| `auth.isLoggedIn()` | 检查是否已登录（Access Token 是否存在）|
+| `auth.clear()` | 清除 localStorage 中所有认证数据 |
+| `auth.register(email, pw)` | 注册，调用 `POST /api/auth/register` |
+| `auth.verify(email, code)` | OTP 验证，调用 `POST /api/auth/verify` |
+| `auth.token(email, pw)` | 登录，调用 `POST /api/auth/token`（grant_type=password）|
+| `auth.userinfo()` | 获取当前用户，调用 `GET /api/auth/userinfo`，401 时自动静默续期 |
+| `auth._refresh()` | 静默续期，调用 `POST /api/auth/token`（grant_type=refresh_token）|
+| `auth.revoke()` | 登出，调用 `POST /api/auth/revoke` 撤销 Refresh Token |
+
+#### Token 存储键
+
+| 键 | 存储内容 |
+|----|----------|
+| `la_token` | Access Token（JWT）|
+| `la_refresh` | Refresh Token（opaque）|
+| `la_email` | 用户邮箱 |
+
+---
+
+### 3.2 `config.js` — 全局配置
+
+**职责**：项目唯一的配置入口，团队接入真实 API 时只需修改此文件。
+
+#### `CONFIG` 对象
+
+| 字段 | 默认值 | 说明 |
+|------|--------|------|
+| `DEFAULT_LANG` | `'zh'` | 默认语言 |
+| `LANGS` | `['zh','en','vi','ms','id']` | 支持语言列表 |
+| `USE_MOCK` | `false` | 是否使用本地 mock 数据（true 时离线运行）|
+| `API_BASE` | `'/api'` | 后端 API 基地址 |
+| `CHAT_WS_URL` | `'ws://localhost:8090'` | WebSocket 聊天地址 |
+| `STREAM.type` | `'hls'` | 直播流格式 |
+| `PUBLISH.WHIP_URL` | `''` | 推流 WHIP 地址（空=仅本地预览）|
+| `ENDPOINTS.*` | 各路径 | 直播间/比分/积分榜/资讯端点路径 |
+
+---
+
+### 3.3 `i18n.js` — 多语言模块
+
+**职责**：支持 5 种语言的页面文本翻译和切换。
+
+#### 导出
+
+| 函数 | 说明 |
+|------|------|
+| `t(key)` | 获取当前语言下 key 对应的翻译文本 |
+| `applyDom()` | 扫描页面所有 `data-i18n` 属性元素，自动替换内容 |
+| `initLangSwitch()` | 初始化语言切换按钮，保存偏好到 localStorage |
+
+#### 语言偏好存储
+
+localStorage 键 `la_lang`，首次访问使用浏览器语言自动匹配，优先 `zh`。
+
+---
+
+### 3.4 `api/` — 数据接口层
+
+**职责**：统一封装所有数据请求，屏蔽 mock / 真实 API 差异。
+
+| 模块 | 功能 |
+|------|------|
+| `api/index.js` | 统一出口，根据 `USE_MOCK` 决定数据来源 |
+| `api/client.js` | fetch 封装，处理 `API_BASE` 拼接和错误 |
+| `api/mock.js` | 本地 mock 数据，`USE_MOCK=true` 时使用 |
+| `api/adapters/liveRooms.js` | 直播间字段适配（外部字段 → 内部统一字段）|
+| `api/adapters/sports.js` | 体育数据字段适配 |
+| `api/adapters/news.js` | 资讯数据字段适配 |
+
+---
+
+### 3.5 `pages/` — 页面逻辑层
+
+| 模块 | 对应页面 | 主要功能 |
+|------|----------|----------|
+| `portal.js` | `index.html` | 拉取并渲染直播间列表、比分卡片、积分榜、资讯；多语言初始化 |
+| `live.js` | `live.html` | 初始化 hls.js 播放器；建立 WebSocket 聊天连接；收发消息；断线重连 |
+| `auth-page.js` | `auth.html` | 登录/注册/OTP 三状态切换；调用 `auth.*` 方法；成功后跳转 `?next=` 页面 |
+| `admin.js` | `admin.html` | Admin Token 登录；直播间 CRUD（表单填写、保存、删除、预览）；广告 CRUD |
+| `golive.js` | `go-live.html` | 摄像头/麦克风预览；WHIP 协议推流到媒体服务器 |
+
+---
+
+### 3.6 `ui/` — UI 工具层
+
+| 模块 | 导出 | 功能 |
+|------|------|------|
+| `ui/render.js` | `esc(str)` | HTML 转义，防止 XSS 注入（所有动态内容插入前必须过此函数）|
+| `ui/render.js` | `qs(key)` | 读取 URL 查询参数（`?key=value`）|
+| `ui/ads.js` | `loadAd(slot, containerEl)` | 从 `/api/ads?slot=` 拉取广告，渲染到容器元素 |
+| `ui/emojis.js` | emoji 列表 | 聊天面板表情数据与插入逻辑 |
+| `ui/config.js` | UI 配置 | 主题相关配置 |
+
+---
+
+## 4. 功能清单
+
+### 用户功能
+
+| # | 功能 | 入口 | 相关模块 |
+|---|------|------|----------|
+| 1 | 浏览直播间列表 | `index.html` | `portal.js` → `liveApi.ts` |
+| 2 | 观看直播（HLS 播放）| `live.html` | `live.js` → hls.js → `liveApi.ts` |
+| 3 | 实时聊天 | `live.html` | `live.js` → WebSocket → `chat.js` |
+| 4 | 查看体育比分 | `index.html` | `portal.js` → `sports adapter` |
+| 5 | 查看积分榜 | `index.html` | `portal.js` → `sports adapter` |
+| 6 | 查看资讯 | `index.html` | `portal.js` → `news adapter` |
+| 7 | 注册账号 | `auth.html` | `auth-page.js` → `auth.js` → `authApi.ts` |
+| 8 | 邮箱 OTP 验证 | `auth.html` | `auth-page.js` → `auth.js` → `authApi.ts` → `mail.js` |
+| 9 | 登录 | `auth.html` | `auth-page.js` → `auth.js` → `authApi.ts` → `jwt.ts` |
+| 10 | 登出 | 任意页面 | `auth.js.revoke()` → `authApi.ts` |
+| 11 | 静默续期（无感）| 自动触发 | `auth.js._refresh()` → `authApi.ts` |
+| 12 | 网页推流 | `go-live.html` | `golive.js` → WebRTC WHIP |
+
+### 管理员功能
+
+| # | 功能 | 入口 | 相关模块 |
+|---|------|------|----------|
+| 1 | 管理员登录 | `admin.html` | `admin.js` → `adminApi.ts` (ADMIN_TOKEN) |
+| 2 | 新建直播间 | `admin.html` | `admin.js` → `POST /admin/setRoom` → `db.js` |
+| 3 | 编辑直播间 | `admin.html` | `admin.js` → `POST /admin/setRoom` → `db.js` |
+| 4 | 删除直播间 | `admin.html` | `admin.js` → `DELETE /admin/rooms/:id` → `db.js` |
+| 5 | 管理广告 | `admin.html` | `admin.js` → `GET/POST/DELETE /admin/ads` → `dbjson.ts` |
+| 6 | 查看审计日志 | `AuditLog.htm` | 直接 fetch → `GET /admin/auditlogs` → `adminApi.ts` |
+| 7 | 查看登录记录 | `loginLogoutLog.htm` | 直接 fetch → `GET /admin/loginlogs` → `adminApi.ts` |
+| 8 | 查看注册用户 | `regUsers.htm` | 直接 fetch → `GET /admin/users` → `adminApi.ts` |
+
+---
+
+## 5. 模块间调用关系
+
+### 注册流程
+
+```
+前端 auth.register(email, pw)
+  └─ POST /api/auth/register
+       ├─ regInfo.RegInfo_find()        ← 查重
+       ├─ regInfo.createRegInfo()       ← 写注册信息
+       ├─ userPassport.createPassportRecord() ← 写护照档案
+       ├─ mail.sendEmail()              ← 发验证码
+       └─ jwt.signAccessToken()         ← 签发 JWT（免验证时）
+          visaSessionManager.set()      ← 存 Refresh Token
+          loginLogger.logEntry()        ← 记录登录事件
+```
+
+### 登录流程
+
+```
+前端 auth.token(email, pw)
+  └─ POST /api/auth/token (grant_type=password)
+       ├─ regInfo.RegInfo_find()        ← 查用户
+       ├─ verifyPw()                    ← 密码验证（scrypt）
+       ├─ jwt.signAccessToken()         ← 签发 JWT
+       ├─ visaSessionManager.set()      ← 存 Refresh Token 文件
+       └─ loginLogger.logEntry()        ← 记录登录事件
+```
+
+### 请求鉴权流程（Access Token）
+
+```
+前端请求带 Authorization: Bearer <JWT>
+  └─ jwt.verifyAccessToken(token)
+       ├─ HMAC-SHA256 验签
+       └─ exp 过期检查
+            ├─ 有效 → 返回 JwtPayload → 处理业务
+            └─ 无效 → 401 invalid_token
+                  └─ 前端 auth._refresh() 静默续期
+                       └─ POST /token (grant_type=refresh_token)
+                            ├─ visaSessionManager.get() ← 查 Refresh Token
+                            └─ jwt.signAccessToken()     ← 签发新 JWT
+```
+
+### 管理员操作流程
+
+```
+前端 admin.js 带 ADMIN_TOKEN 请求
+  └─ adminApi.requireAdmin() 中间件验证
+       ├─ 直播间操作 → db.js store.rooms.*
+       ├─ 广告操作   → dbjson.ts dbJson.*
+       ├─ 日志查询   → readLogDir() 读文件
+       ├─ 用户查询   → readLogDir(reginfos) + visaSessionManager.getAllvisas()
+       └─ 所有操作   → auditLogger.logAudit() 写审计日志
+```
+
+### 直播间访问流程
+
+```
+前端 live.html 加载
+  └─ GET /api/live/room?id=xxx
+       ├─ store.rooms.get(id)
+       ├─ geo.visitorCountry(req)     ← 读 CDN 头
+       ├─ geo.isAllowed(room, country)
+       │    └─ 不允许 → 451 geo_blocked
+       └─ tencent.tencentConfigured()
+            └─ true → tencent.tencentSignedHls(streamName)
+                        └─ 返回带签名的 .m3u8 地址
+```

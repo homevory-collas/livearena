@@ -1,0 +1,28 @@
+[
+  {
+    "id": "room-mqsaqcgt",
+    "title": "newRoomTit1",
+    "category": "cat1",
+    "categoryKey": "esport",
+    "streamer": "zhubo",
+    "streamUrl": "https://xxx.m3u8",
+    "cover": "",
+    "streamName": "",
+    "viewers": 0,
+    "published": true,
+    "geoAllow": []
+  },
+  {
+    "id": "room-mqsavwdi",
+    "title": "英超：曼城 vs 阿森纳",
+    "category": "英超",
+    "categoryKey": "sports",
+    "streamer": "主播A",
+    "streamUrl": "https://play.example.com/live/stream.m3u8",
+    "cover": "https://cdn.example.com/cover.jpg",
+    "streamName": "",
+    "viewers": 0,
+    "published": false,
+    "geoAllow": []
+  }
+]

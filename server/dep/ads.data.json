@@ -1,0 +1,22 @@
+[
+  {
+    "id": "ad-mqsaqq9l",
+    "slot": "home_top",
+    "type": "image",
+    "image": "xxx.jpg",
+    "link": "xxx.com",
+    "html": "",
+    "weight": 1,
+    "active": true
+  },
+  {
+    "id": "ad-mqsawrr3",
+    "slot": "home_top",
+    "type": "image",
+    "image": "https://cdn.example.com/banner.jpg",
+    "link": "https://advertiser.com",
+    "html": "",
+    "weight": 5,
+    "active": true
+  }
+]

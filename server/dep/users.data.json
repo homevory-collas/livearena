@@ -1,0 +1,16 @@
+[
+  {
+    "email": "user@example.com",
+    "pw": "d5260320067ba9fae520796c814ee3b8:b8e45db72b7894a8b2409274d7986a1e0847811b9ad06c3880a14994b3ba5bbf94f1e55e2e18572402ffec99fcc07faf026bf553805316b67e6c925fdba96570",
+    "verified": false,
+    "verifyCode": "315289",
+    "createdAt": 1782339334155
+  },
+  {
+    "email": "user66@example.com",
+    "pw": "3564e2a844057da755c8a5928d4e4350:d1f14924b655360c4e51c2ebd9ee92bcf200b706697549f03d7c38684362f7c4fdc630fb80268c89d56237d070d1dc98dcd24a9a5e118189fcdb5bac96ec7c14",
+    "verified": false,
+    "verifyCode": "971542",
+    "createdAt": 1782339585953
+  }
+]

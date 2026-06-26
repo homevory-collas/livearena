@@ -1,0 +1,17 @@
+{
+  "type": "EntryExitRecord",
+  "record_id": "20260625_184730_989",
+  "person_id": "attilax1315@gmail.com",
+  "direction": "ENTRY",
+  "ip": "::1",
+  "country_code": "",
+  "checkpoint_id": "",
+  "checkpoint_name": "",
+  "transport_type": "web",
+  "transport_no": "web",
+  "entry_time": "2026-06-25T11:47:30.989Z",
+  "exit_time": "",
+  "operator_id": "sys",
+  "inspection_result": "ok",
+  "remarks": "login"
+}

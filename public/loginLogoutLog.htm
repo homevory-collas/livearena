@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>用户登录记录 · UU9直播站</title>
+<link rel="stylesheet" href="assets/css/base.css">
+<link rel="stylesheet" href="assets/css/app.css">
+<style>
+  .adm-tab{display:inline-block;text-decoration:none;background:transparent;
+    border:1px solid rgba(0,0,0,.2);color:#555;
+    border-radius:4px;padding:4px 12px;font-size:13px;cursor:pointer;transition:.15s}
+  .adm-tab:hover{border-color:rgba(0,0,0,.45);color:#111}
+  .adm-tab.active{background:rgba(0,0,0,.08);border-color:#333;color:#111;font-weight:600}
+  .log-table{width:100%;border-collapse:collapse;font-size:13px}
+  .log-table th,.log-table td{text-align:left;padding:7px 10px;border-bottom:1px solid rgba(255,255,255,.08);color:#a3e8b0}
+  .log-table th{font-weight:500;opacity:.6}
+  .log-table tr:hover td{background:rgba(255,255,255,.04)}
+  .adm-count{background:rgba(255,255,255,.15);border-radius:4px;padding:1px 8px;font-size:12px;margin-left:6px}
+  .badge-on{background:#22c55e;color:#fff;border-radius:3px;padding:1px 7px;font-size:11px}
+  .badge-off{background:rgba(255,255,255,.15);border-radius:3px;padding:1px 7px;font-size:11px}
+</style>
+</head>
+<body class="admin">
+  <header class="head slim"><div class="wrap" style="flex-wrap:wrap;gap:6px 0">
+    <a class="brand" href="index.html"><span class="mk"></span>UU9<i>直播站</i></a>
+    <span class="adm-tag">ADMIN</span>
+    <nav style="display:flex;align-items:center;gap:4px;margin-left:16px">
+      <a class="adm-tab" href="admin.html">房间 &amp; 广告</a>
+      <a class="adm-tab" href="AuditLog.htm">后台审计日志</a>
+      <a class="adm-tab active" href="loginLogoutLog.htm">用户登录记录</a>
+      <a class="adm-tab" href="regUsers.htm">注册用户列表</a>
+    </nav>
+    <span class="sp"></span>
+    <a class="back" href="index.html">← 返回站点</a>
+  </div></header>
+
+  <main class="wrap adm-dash" style="padding-top:20px">
+    <section class="adm-card">
+      <h3>用户登录 / 登出记录
+        <span class="adm-count" id="recCount">0</span>
+        <button onclick="loadData()" class="btn line sm" style="margin-left:12px;font-size:12px">刷新</button>
+      </h3>
+      <p class="adm-err" id="noAuth" hidden>请先 <a href="admin.html" style="color:#f87">登录管理后台</a> 后再访问此页。</p>
+      <div style="overflow-x:auto;margin-top:12px">
+        <table class="log-table" id="dataTable">
+          <thead><tr>
+            <th>时间（当前时区: <span id="tzLabel"></span>）</th><th>用户邮箱</th><th>动作</th><th>来源 IP</th><th>国家</th><th>备注</th>
+          </tr></thead>
+          <tbody id="tbody"><tr><td colspan="6" class="gl-tip">加载中…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const TOKEN = sessionStorage.getItem('la_admin_token');
+    function esc(s) {
+      return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    }
+    function fmtTime(s) {
+      if (!s) return '';
+      const d = new Date(s);
+      if (isNaN(d)) return s;
+      const p = n => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+    }
+    (function() {
+      const off = -new Date().getTimezoneOffset();
+      const sign = off >= 0 ? '+' : '-';
+      const p = n => String(n).padStart(2, '0');
+      const ah = Math.floor(Math.abs(off) / 60), am = Math.abs(off) % 60;
+      document.getElementById('tzLabel').textContent = `${sign}${p(ah)}:${p(am)}`;
+    })();
+    async function loadData() {
+      if (!TOKEN) {
+        document.getElementById('noAuth').hidden = false;
+        document.getElementById('dataTable').hidden = true;
+        return;
+      }
+      const tbody = document.getElementById('tbody');
+      tbody.innerHTML = '<tr><td colspan="6" class="gl-tip">加载中…</td></tr>';
+      try {
+        const r = await fetch('/api/admin/loginlogs', { headers: { Authorization: 'Bearer ' + TOKEN } });
+        if (r.status === 401) { document.getElementById('noAuth').hidden = false; document.getElementById('dataTable').hidden = true; return; }
+        const { logs = [] } = await r.json();
+        document.getElementById('recCount').textContent = logs.length;
+        if (!logs.length) { tbody.innerHTML = '<tr><td colspan="6" class="gl-tip">暂无记录</td></tr>'; return; }
+        tbody.innerHTML = logs.map(l => {
+          const isExit = l.direction === 'EXIT';
+          const time = isExit ? l.exit_time : l.entry_time;
+          const badge = isExit
+            ? '<span class="badge-off">登出</span>'
+            : '<span class="badge-on">登录</span>';
+          return `<tr>
+            <td style="white-space:nowrap">${esc(fmtTime(time))}</td>
+            <td>${esc(l.person_id ?? '')}</td>
+            <td>${badge}</td>
+            <td>${esc(l.ip ?? '')}</td>
+            <td>${esc(l.country_code ?? '')}</td>
+            <td>${esc(l.remarks ?? '')}</td>
+          </tr>`;
+        }).join('');
+      } catch(e) {
+        tbody.innerHTML = `<tr><td colspan="6" class="adm-err">加载失败：${e.message}</td></tr>`;
+      }
+    }
+    loadData();
+  </script>
+</body>
+</html>

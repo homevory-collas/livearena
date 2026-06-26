@@ -1,0 +1,1328 @@
+openapi: 3.0.3
+info:
+  title: LiveArena API
+  description: |
+    LiveArena 直播平台后台 API，提供认证、直播间管理、广告管理、体育数据代理、资讯代理等功能。
+
+    ## 认证模型（OAuth2 / OIDC）
+
+    用户认证遵循 **OAuth2 RFC 6749** + **OIDC Core** + **RFC 7009** 规范：
+
+    | 端点 | 标准 | 说明 |
+    |------|------|------|
+    | `POST /api/auth/token` | OAuth2 Token Endpoint | 登录（`grant_type=password`）或静默续期（`grant_type=refresh_token`） |
+    | `GET  /api/auth/userinfo` | OIDC UserInfo | 获取当前用户信息 |
+    | `POST /api/auth/revoke` | RFC 7009 | 登出，撤销 refresh_token |
+
+    **Access Token**：HS256 签名的 JWT，有效期 1 年，`Authorization: Bearer <jwt>` 携带，服务端无需存储，验签即校验。
+
+    **Refresh Token**：不透明随机字符串，有效期 10 年，存储于服务端，用于静默换取新 access_token。
+
+    **管理员接口**：使用环境变量 `ADMIN_TOKEN` 作为静态 Bearer Token，独立于用户 JWT 体系。
+  version: 3.0.0
+  contact:
+    email: homevory@gmail.com
+
+servers:
+  - url: http://localhost:8088
+    description: 本地开发环境
+  - url: https://your-domain.com
+    description: 生产环境
+
+tags:
+  - name: Auth
+    description: 用户认证（OAuth2 / OIDC — 注册、Token、UserInfo、Revoke）
+  - name: Live
+    description: 直播间（公开接口）
+  - name: Admin Rooms
+    description: 直播间管理（需要管理员权限）
+  - name: Admin Ads
+    description: 广告管理（需要管理员权限）
+  - name: Sports
+    description: 体育数据代理
+  - name: News
+    description: 资讯代理
+  - name: ThirdApi Live
+    description: 三方直播间模拟接口（本地 mock，供 LIVE_API_BASE 指向本机时使用）
+  - name: System
+    description: 系统健康检查
+
+# ─────────────────────────────────────────────
+# 安全方案
+# ─────────────────────────────────────────────
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        `/api/auth/token` 返回的 JWT access_token（HS256，有效期 1 年）。
+        过期后用 refresh_token 调用 `POST /api/auth/token?grant_type=refresh_token` 静默续期。
+    AdminToken:
+      type: http
+      scheme: bearer
+      description: 环境变量 ADMIN_TOKEN 的值（静态令牌，独立于用户 JWT 体系）
+
+  # ─────────────────────────────────────────────
+  # 公共 Schema
+  # ─────────────────────────────────────────────
+  schemas:
+
+    # OAuth2 错误响应（RFC 6749 §5.2）
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+          description: 错误码（RFC 6749 规范值）
+          example: invalid_client
+        error_description:
+          type: string
+          description: 错误详情（可选）
+          example: bad_credentials
+      required:
+        - error
+
+    # OAuth2 Token 响应（RFC 6749 §5.1）
+    TokenResponse:
+      type: object
+      properties:
+        access_token:
+          type: string
+          description: JWT access token（HS256，有效期 1 年）
+          example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyQGV4YW1wbGUuY29tIn0.signature
+        token_type:
+          type: string
+          enum: [Bearer]
+          example: Bearer
+        expires_in:
+          type: integer
+          description: access_token 有效期（秒）
+          example: 31536000
+        refresh_token:
+          type: string
+          description: 不透明 refresh token，有效期 10 年，用于静默续期
+          example: a3f8c2d1e4b7...
+        scope:
+          type: string
+          example: openid email
+        email:
+          type: string
+          format: email
+          description: 登录成功时附带，方便前端直接读取
+          example: user@example.com
+      required:
+        - access_token
+        - token_type
+        - expires_in
+
+    # 用户
+    User:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+          example: user@example.com
+
+    # 直播间（公开字段）
+    Room:
+      type: object
+      properties:
+        id:
+          type: string
+          example: room-6d36fab6
+        title:
+          type: string
+          example: 英超：曼城 vs 阿森纳
+        category:
+          type: string
+          example: 英超
+        categoryKey:
+          type: string
+          enum: [esport, sports, news]
+          example: sports
+        streamer:
+          type: string
+          example: 主播名
+        streamUrl:
+          type: string
+          format: uri
+          example: https://play.example.com/live/stream.m3u8
+        cover:
+          type: string
+          format: uri
+          example: https://cdn.example.com/cover.jpg
+        viewers:
+          type: integer
+          example: 5234
+        published:
+          type: boolean
+          example: true
+
+    # 直播间（管理员完整字段）
+    RoomAdmin:
+      allOf:
+        - $ref: '#/components/schemas/Room'
+        - type: object
+          properties:
+            streamName:
+              type: string
+              description: 腾讯云推流流名
+              example: live_stream_001
+            geoAllow:
+              type: array
+              items:
+                type: string
+              description: 允许访问的国家代码列表，空数组表示全开放
+              example: ["CN", "US", "JP"]
+
+    # 广告
+    Ad:
+      type: object
+      properties:
+        id:
+          type: string
+          example: ad-6d36fab7
+        slot:
+          type: string
+          description: 广告位置
+          example: home_top
+        type:
+          type: string
+          enum: [image, html]
+          example: image
+        image:
+          type: string
+          format: uri
+          example: https://cdn.example.com/banner.jpg
+        link:
+          type: string
+          format: uri
+          example: https://advertiser.com
+        html:
+          type: string
+          description: type 为 html 时的内容
+          example: "<div>广告内容</div>"
+        weight:
+          type: integer
+          description: 权重，用于随机选择
+          example: 5
+        active:
+          type: boolean
+          example: true
+
+    # 体育比分
+    ScoreItem:
+      type: object
+      properties:
+        league:
+          type: string
+          example: 英超
+        status:
+          type: string
+          enum: [live, finished, upcoming]
+        clock:
+          type: string
+          example: "72'"
+        home:
+          type: string
+          example: 曼城
+        away:
+          type: string
+          example: 阿森纳
+        hs:
+          type: integer
+          description: 主队得分
+          example: 2
+        as:
+          type: integer
+          description: 客队得分
+          example: 1
+
+    # 积分榜
+    StandingItem:
+      type: object
+      properties:
+        rank:
+          type: integer
+          example: 1
+        team:
+          type: string
+          example: 曼城
+        w:
+          type: integer
+          description: 胜场数
+          example: 20
+        d:
+          type: integer
+          description: 平场数
+          example: 5
+        l:
+          type: integer
+          description: 败场数
+          example: 3
+        pts:
+          type: integer
+          description: 积分
+          example: 65
+
+    # 三方直播间原始字段（mock 返回格式，与内部 Room 字段名略有不同）
+    ThirdApiRoom:
+      type: object
+      properties:
+        id:
+          type: string
+          example: epl-001
+        title:
+          type: string
+          example: 英超 · 曼城 vs 利物浦
+        category:
+          type: string
+          example: 英超 / EPL
+        category_key:
+          type: string
+          enum: [football, basket, esport]
+          example: football
+        viewers:
+          type: integer
+          example: 482000
+        cover:
+          type: string
+          example: '#3D195B'
+        streamer:
+          type: string
+          example: 体育频道
+        stream_url:
+          type: string
+          format: uri
+          example: https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8
+        geoAllow:
+          type: array
+          items:
+            type: string
+          example: []
+
+    # 资讯
+    NewsItem:
+      type: object
+      properties:
+        id:
+          type: string
+          example: news-001
+        title:
+          type: string
+          example: 英超最新动态
+        category:
+          type: string
+          example: 体育
+        hot:
+          type: boolean
+          example: true
+
+# ─────────────────────────────────────────────
+# 路由
+# ─────────────────────────────────────────────
+paths:
+
+  # ── 系统 ───────────────────────────────────
+
+  /health:
+    get:
+      tags: [System]
+      summary: 健康检查
+      responses:
+        '200':
+          description: 服务正常
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    example: true
+                  db:
+                    type: string
+                    enum: [sqlite, json]
+                    example: sqlite
+
+  # ── 认证 ───────────────────────────────────
+
+  /api/auth/register:
+    post:
+      tags: [Auth]
+      summary: 注册新用户（自定义）
+      description: |
+        注册新账号。若环境变量 `REQUIRE_EMAIL_VERIFY=true`，注册后发送 6 位 OTP 邮件，
+        需调用 `/api/auth/verify` 完成验证；否则直接返回 Token 对（auto-login）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                  example: user@example.com
+                password:
+                  type: string
+                  minLength: 6
+                  example: mypassword123
+      responses:
+        '200':
+          description: 注册成功
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - description: 无需验证 — 直接返回 Token 对
+                    allOf:
+                      - $ref: '#/components/schemas/TokenResponse'
+                      - type: object
+                        properties:
+                          needVerify:
+                            type: boolean
+                            example: false
+                  - description: 需要邮箱验证 — 返回 needVerify=true
+                    type: object
+                    properties:
+                      email:
+                        type: string
+                        example: user@example.com
+                      needVerify:
+                        type: boolean
+                        example: true
+        '400':
+          description: 参数错误
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                invalid_email:
+                  value: { error: invalid_request, error_description: invalid_email }
+                weak_password:
+                  value: { error: invalid_request, error_description: weak_password }
+        '409':
+          description: 邮箱已注册
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: invalid_request
+                error_description: email_taken
+
+  /api/auth/verify:
+    post:
+      tags: [Auth]
+      summary: 验证邮箱 OTP（自定义）
+      description: 使用注册时发送的 6 位验证码完成邮箱验证，验证成功后返回 Token 对。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, code]
+              properties:
+                email:
+                  type: string
+                  format: email
+                  example: user@example.com
+                code:
+                  type: string
+                  example: "123456"
+      responses:
+        '200':
+          description: 验证成功，返回 Token 对
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '400':
+          description: 验证码错误
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: invalid_grant
+                error_description: bad_code
+        '404':
+          description: 用户不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: invalid_request
+                error_description: no_user
+
+  /api/auth/token:
+    post:
+      tags: [Auth]
+      summary: OAuth2 Token 端点（登录 / 静默续期）
+      description: |
+        **OAuth2 RFC 6749 Token Endpoint**
+
+        支持两种 grant_type：
+
+        - `password`：邮箱密码登录，返回 access_token（JWT）+ refresh_token（opaque）
+        - `refresh_token`：用 refresh_token 换取新 access_token，无需重新登录
+
+        两种方式均接受 `application/json` 格式请求体。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [grant_type]
+              properties:
+                grant_type:
+                  type: string
+                  enum: [password, refresh_token]
+                  example: password
+                email:
+                  type: string
+                  format: email
+                  description: grant_type=password 时必填
+                  example: user@example.com
+                password:
+                  type: string
+                  description: grant_type=password 时必填
+                  example: mypassword123
+                refresh_token:
+                  type: string
+                  description: grant_type=refresh_token 时必填
+                  example: a3f8c2d1e4b7...
+            examples:
+              password_login:
+                summary: 密码登录
+                value:
+                  grant_type: password
+                  email: user@example.com
+                  password: mypassword123
+              refresh:
+                summary: 静默续期
+                value:
+                  grant_type: refresh_token
+                  refresh_token: a3f8c2d1e4b7...
+      responses:
+        '200':
+          description: 成功返回 Token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '401':
+          description: 凭证错误或 refresh_token 无效/过期
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                bad_credentials:
+                  value: { error: invalid_client, error_description: bad_credentials }
+                invalid_refresh:
+                  value: { error: invalid_grant }
+        '403':
+          description: 邮箱未验证（REQUIRE_EMAIL_VERIFY=true 时）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: invalid_grant
+                error_description: not_verified
+
+  /api/auth/userinfo:
+    get:
+      tags: [Auth]
+      summary: OIDC UserInfo — 获取当前用户信息
+      description: |
+        **OIDC Core UserInfo Endpoint**
+
+        用 `Authorization: Bearer <access_token>` 携带 JWT。
+        access_token 过期（1 年）时返回 401，前端应用 refresh_token 静默换取新 token 后重试。
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: 当前用户信息（OIDC 标准字段）
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sub:
+                    type: string
+                    description: Subject（同 email）
+                    example: user@example.com
+                  email:
+                    type: string
+                    example: user@example.com
+                  email_verified:
+                    type: boolean
+                    example: true
+        '401':
+          description: access_token 无效或已过期
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: invalid_token
+
+  /api/auth/revoke:
+    post:
+      tags: [Auth]
+      summary: RFC 7009 Token 撤销（登出）
+      description: |
+        **RFC 7009 Token Revocation**
+
+        撤销 refresh_token（access_token 为短期 JWT，无需撤销，自然过期即失效）。
+        按 RFC 7009 规范，无论 token 是否存在均返回 200。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token:
+                  type: string
+                  description: 要撤销的 refresh_token
+                  example: a3f8c2d1e4b7...
+                token_type_hint:
+                  type: string
+                  enum: [refresh_token, access_token]
+                  description: 可选，提示 token 类型（默认按 refresh_token 处理）
+                  example: refresh_token
+      responses:
+        '200':
+          description: 撤销成功（RFC 7009：token 不存在时也返回 200）
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    example: true
+
+  /api/auth/introspect:
+    post:
+      tags: [Auth]
+      summary: RFC 7662 Token 自省
+      description: |
+        **RFC 7662 Token Introspection**
+
+        查询 token 的有效性及元信息，支持 access_token（JWT）和 refresh_token（opaque）。
+
+        - 优先按 access_token（JWT）验签；若传入 `token_type_hint=refresh_token` 则跳过 JWT 尝试，直接查 refresh_token 记录。
+        - **无论 token 是否有效，始终返回 HTTP 200**（RFC 7662 规范要求）；无效时 `active: false`。
+
+        典型用途：资源服务器或网关校验 token 而不需要 JWT 公钥；也可用于调试。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token:
+                  type: string
+                  description: 待自省的 access_token 或 refresh_token
+                  example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+                token_type_hint:
+                  type: string
+                  enum: [access_token, refresh_token]
+                  description: 可选，提示 token 类型以加速查找
+                  example: access_token
+      responses:
+        '200':
+          description: 自省结果（active=false 表示无效/过期，不会返回 4xx）
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [active]
+                properties:
+                  active:
+                    type: boolean
+                    description: token 是否有效
+                    example: true
+                  token_type:
+                    type: string
+                    enum: [Bearer, refresh_token]
+                    example: Bearer
+                  scope:
+                    type: string
+                    example: openid email
+                  sub:
+                    type: string
+                    description: Subject（用户标识，同 email）
+                    example: user@example.com
+                  email:
+                    type: string
+                    example: user@example.com
+                  email_verified:
+                    type: boolean
+                    example: true
+                  iss:
+                    type: string
+                    description: 签发方（仅 access_token）
+                    example: livearena
+                  aud:
+                    type: string
+                    description: 受众（仅 access_token）
+                    example: livearena-client
+                  iat:
+                    type: integer
+                    description: 签发时间戳 Unix（仅 access_token）
+                    example: 1750000000
+                  exp:
+                    type: integer
+                    description: 过期时间戳 Unix（仅 access_token）
+                    example: 1750000900
+                  jti:
+                    type: string
+                    description: JWT ID（仅 access_token）
+                    example: 3f8a1c2d4e5b6a7f...
+              examples:
+                active_access_token:
+                  summary: 有效的 access_token
+                  value:
+                    active: true
+                    token_type: Bearer
+                    scope: openid email
+                    sub: user@example.com
+                    email: user@example.com
+                    email_verified: true
+                    iss: livearena
+                    aud: livearena-client
+                    iat: 1750000000
+                    exp: 1750000900
+                    jti: 3f8a1c2d4e5b6a7f
+                active_refresh_token:
+                  summary: 有效的 refresh_token
+                  value:
+                    active: true
+                    token_type: refresh_token
+                    scope: openid email
+                    sub: user@example.com
+                    email: user@example.com
+                    email_verified: true
+                inactive:
+                  summary: 无效或已过期
+                  value:
+                    active: false
+
+  # ── 直播间（公开） ─────────────────────────
+
+  /api/live/rooms:
+    get:
+      tags: [Live]
+      summary: 获取已发布的直播间列表
+      description: 返回所有 `published=true` 的直播间，无需认证。
+      responses:
+        '200':
+          description: 直播间列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  rooms:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Room'
+
+  /api/live/room:
+    get:
+      tags: [Live]
+      summary: 获取单个直播间详情
+      description: |
+        获取指定直播间信息，包含播放地址（若配置腾讯云则动态生成带签名的 m3u8 地址）。
+        若该房间设置了 `geoAllow`，会根据访客 IP 国家进行地理封锁检查。
+      parameters:
+        - name: id
+          in: query
+          required: true
+          schema:
+            type: string
+          example: room-6d36fab6
+      responses:
+        '200':
+          description: 直播间详情
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  room:
+                    $ref: '#/components/schemas/Room'
+        '404':
+          description: 房间不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: not found
+        '451':
+          description: 地理位置被封锁
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    example: geo_blocked
+                  country:
+                    type: string
+                    description: 访客国家代码
+                    example: KR
+
+  # ── 广告（公开） ───────────────────────────
+
+  /api/ads:
+    get:
+      tags: [Admin Ads]
+      summary: 按广告位获取一条广告
+      description: 根据位置名称，按权重随机返回一条激活的广告。
+      parameters:
+        - name: slot
+          in: query
+          required: true
+          schema:
+            type: string
+          example: home_top
+      responses:
+        '200':
+          description: 返回广告（无广告时 ad 为 null）
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ad:
+                    nullable: true
+                    oneOf:
+                      - $ref: '#/components/schemas/Ad'
+                      - type: 'null'
+
+  # ── 体育数据 ───────────────────────────────
+
+  /api/sports/scores:
+    get:
+      tags: [Sports]
+      summary: 获取比分数据
+      description: 代理转发体育数据 API（RapidAPI）的实时比分，隐藏 API Key。
+      parameters:
+        - name: league
+          in: query
+          required: false
+          schema:
+            type: string
+          example: 英超
+      responses:
+        '200':
+          description: 比分列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  scores:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ScoreItem'
+        '501':
+          description: 体育数据服务未配置
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: provider_not_configured
+        '502':
+          description: 上游 API 错误
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: upstream_error
+
+  /api/sports/standings:
+    get:
+      tags: [Sports]
+      summary: 获取积分榜数据
+      parameters:
+        - name: league
+          in: query
+          required: false
+          schema:
+            type: string
+          example: 英超
+      responses:
+        '200':
+          description: 积分榜列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  standings:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/StandingItem'
+        '501':
+          description: 体育数据服务未配置
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '502':
+          description: 上游 API 错误
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  # ── 三方体育模拟接口 ────────────────────────
+
+  /thirdApi/SPORTS_API/scores:
+    get:
+      tags: [Sports]
+      summary: 三方体育模拟源 - 比分
+      description: |
+        本地模拟第三方体育 API 的比分数据。
+        `/api/sports/scores` 未配置 `SPORTS_API_BASE` 时自动从此接口取数据。
+      parameters:
+        - name: league
+          in: query
+          required: false
+          description: 分类，可选 hot / football / basket / esport，默认 hot
+          schema:
+            type: string
+            enum: [hot, football, basket, esport]
+          example: hot
+      responses:
+        '200':
+          description: 比分列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ScoreItem'
+              example:
+                data:
+                  - league: 英超 / EPL
+                    status: live
+                    clock: "67'"
+                    home: 曼城
+                    away: 利物浦
+                    hs: 2
+                    as: 1
+
+  /thirdApi/SPORTS_API/standings:
+    get:
+      tags: [Sports]
+      summary: 三方体育模拟源 - 积分榜
+      description: |
+        本地模拟第三方体育 API 的积分榜数据。
+        `/api/sports/standings` 未配置 `SPORTS_API_BASE` 时自动从此接口取数据。
+      parameters:
+        - name: league
+          in: query
+          required: false
+          description: 联赛代码，默认 epl
+          schema:
+            type: string
+          example: epl
+      responses:
+        '200':
+          description: 积分榜列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/StandingItem'
+              example:
+                data:
+                  - rank: 1
+                    team: 阿森纳
+                    w: 18
+                    d: 6
+                    l: 2
+                    pts: 60
+
+  # ── 资讯 ───────────────────────────────────
+
+  /thirdApi/news:
+    get:
+      tags: [News]
+      summary: 第三方资讯源（热门资讯原始数据）
+      description: |
+        本地模拟第三方资讯 API，直接返回热门资讯原始列表。
+        `/api/news` 未配置外部 `NEWS_API_BASE` 时会从此接口取数据。
+      parameters:
+        - name: category
+          in: query
+          required: false
+          description: 按分类过滤，如 英超、NBA、电竞
+          schema:
+            type: string
+          example: 英超
+      responses:
+        '200':
+          description: 原始资讯列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/NewsItem'
+              example:
+                data:
+                  - id: n1
+                    title: 英超：曼城主场 3-1 击败阿森纳，重回榜首
+                    category: 英超
+                    hot: true
+                  - id: n2
+                    title: 梅西：我的职业生涯还没结束
+                    category: 足球
+                    hot: true
+
+  /api/news:
+    get:
+      tags: [News]
+      summary: 获取资讯列表
+      description: |
+        优先从环境变量 `NEWS_API_BASE` 配置的外部服务获取；
+        未配置时自动降级，从 `/thirdApi/news` 获取本地资讯数据。
+      parameters:
+        - name: category
+          in: query
+          required: false
+          schema:
+            type: string
+          example: 体育
+      responses:
+        '200':
+          description: 资讯列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/NewsItem'
+        '502':
+          description: 上游 API 错误
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  # ── 三方直播间模拟接口 ──────────────────────
+
+  /thirdApi/LIVE_API/v1/rooms:
+    get:
+      tags: [ThirdApi Live]
+      summary: 三方直播间模拟源 - 房间列表
+      description: |
+        本地模拟第三方直播 API，返回直播间列表。
+        将 `LIVE_API_BASE=http://localhost:8088/thirdApi/LIVE_API/v1` 后，
+        `/api/live/rooms` 会转发到此接口。
+      parameters:
+        - name: category_key
+          in: query
+          required: false
+          description: 按分类过滤，可选 football / basket / esport
+          schema:
+            type: string
+            enum: [football, basket, esport]
+          example: football
+      responses:
+        '200':
+          description: 直播间列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  rooms:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ThirdApiRoom'
+              example:
+                rooms:
+                  - id: epl-001
+                    title: 英超 · 曼城 vs 利物浦（中文解说）
+                    category: 英超 / EPL
+                    category_key: football
+                    viewers: 482000
+                    cover: '#3D195B'
+                    streamer: 体育频道
+                    stream_url: https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8
+                    geoAllow: []
+
+  /thirdApi/LIVE_API/v1/room:
+    get:
+      tags: [ThirdApi Live]
+      summary: 三方直播间模拟源 - 单个房间
+      description: 根据 id 返回单个直播间详情，包含播放地址。
+      parameters:
+        - name: id
+          in: query
+          required: true
+          schema:
+            type: string
+          example: epl-001
+      responses:
+        '200':
+          description: 单个直播间
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  room:
+                    $ref: '#/components/schemas/ThirdApiRoom'
+        '404':
+          description: 房间不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: not_found
+
+  # ── 管理员：直播间 ─────────────────────────
+
+  /api/admin/rooms:
+    get:
+      tags: [Admin Rooms]
+      summary: 获取所有直播间（含草稿）
+      security:
+        - AdminToken: []
+      responses:
+        '200':
+          description: 所有直播间列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  rooms:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/RoomAdmin'
+        '401':
+          description: 未授权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/admin/setRoom:
+    post:
+      tags: [Admin Rooms]
+      summary: 创建或更新直播间
+      description: 若请求体中包含 `id` 则更新，否则创建新房间（自动生成 id）。
+      security:
+        - AdminToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoomAdmin'
+            example:
+              title: 英超：曼城 vs 阿森纳
+              category: 英超
+              categoryKey: sports
+              streamer: 主播A
+              streamUrl: https://play.example.com/live/stream.m3u8
+              cover: https://cdn.example.com/cover.jpg
+              viewers: 0
+              published: false
+              geoAllow: []
+      responses:
+        '200':
+          description: 创建/更新成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  room:
+                    $ref: '#/components/schemas/RoomAdmin'
+        '401':
+          description: 未授权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/admin/rooms/{id}:
+    delete:
+      tags: [Admin Rooms]
+      summary: 删除直播间
+      security:
+        - AdminToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          example: room-6d36fab6
+      responses:
+        '200':
+          description: 删除成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    example: true
+        '401':
+          description: 未授权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 房间不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  # ── 管理员：广告 ───────────────────────────
+
+  /api/admin/ads:
+    get:
+      tags: [Admin Ads]
+      summary: 获取所有广告
+      security:
+        - AdminToken: []
+      responses:
+        '200':
+          description: 所有广告列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ads:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Ad'
+        '401':
+          description: 未授权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/admin/setAd:
+    post:
+      tags: [Admin Ads]
+      summary: 创建或更新广告
+      description: 若请求体中包含 `id` 则更新，否则创建新广告（自动生成 id）。
+      security:
+        - AdminToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Ad'
+            example:
+              slot: home_top
+              type: image
+              image: https://cdn.example.com/banner.jpg
+              link: https://advertiser.com
+              weight: 5
+              active: true
+      responses:
+        '200':
+          description: 创建/更新成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ad:
+                    $ref: '#/components/schemas/Ad'
+        '401':
+          description: 未授权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /api/admin/ads/{id}:
+    delete:
+      tags: [Admin Ads]
+      summary: 删除广告
+      security:
+        - AdminToken: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          example: ad-6d36fab7
+      responses:
+        '200':
+          description: 删除成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    example: true
+        '401':
+          description: 未授权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 广告不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
